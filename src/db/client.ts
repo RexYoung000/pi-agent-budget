@@ -36,6 +36,7 @@ export interface CostRecord {
     total: number;
   };
 
+  billing?: import("../core/billing.js").Billing;
   toolName?: string;
   taskId?: string;
 }
@@ -87,6 +88,7 @@ export class BudgetDb {
     // node:sqlite 是 Node 内置模块，零原生依赖、零编译、零网络
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(path);
+    db.exec("PRAGMA busy_timeout = 3000");
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = NORMAL");
 
@@ -102,12 +104,12 @@ export class BudgetDb {
         id, session_id, project_id, timestamp,
         model, input_tokens, output_tokens, cache_read, cache_write,
         cost_input, cost_output, cost_cache_read, cost_cache_write, cost_total,
-        tool_name, task_id
+        tool_name, task_id, billing
       ) VALUES (
         @id, @sessionId, @projectId, @timestamp,
         @model, @inputTokens, @outputTokens, @cacheRead, @cacheWrite,
         @costInput, @costOutput, @costCacheRead, @costCacheWrite, @costTotal,
-        @toolName, @taskId
+        @toolName, @taskId, @billing
       )
     `).run({
       id: rec.id,
@@ -124,9 +126,20 @@ export class BudgetDb {
       costCacheRead: rec.cost.cacheRead,
       costCacheWrite: rec.cost.cacheWrite,
       costTotal: rec.cost.total,
+      billing: rec.billing ? JSON.stringify(rec.billing) : null,
       toolName: rec.toolName ?? null,
       taskId: rec.taskId ?? null,
     });
+  }
+
+  modelReference(sessionId: string, model: string) {
+    return this.db.prepare(`SELECT SUM(json_extract(billing, '$.referenceUsd')) AS usd,
+      COUNT(*) - COUNT(json_extract(billing, '$.referenceUsd')) AS missing,
+      COUNT(*) FILTER (WHERE json_extract(billing, '$.rule') = 'unknown') AS unknown,
+      COUNT(*) FILTER (WHERE json_extract(billing, '$.source') = 'zero') AS zeros
+      FROM costs WHERE session_id = ? AND model = ?`).get(sessionId, model) as {
+        usd: number | null; missing: number; unknown: number; zeros: number;
+      };
   }
 
   /** 按 session 累计 USD。 */
@@ -168,11 +181,10 @@ export class BudgetDb {
   }
 
   /** 拿时间窗口内的总 USD + 请求数。 */
-  getTotals(since: number = 0): { usd: number; requests: number } {
-    const row = this.db
-      .prepare("SELECT COALESCE(SUM(cost_total), 0) AS usd, COUNT(*) AS requests FROM costs WHERE timestamp >= ?")
-      .get(since) as { usd: number | null; requests: number } | undefined;
-    return { usd: row?.usd ?? 0, requests: row?.requests ?? 0 };
+  getTotals(since: number = 0) {
+    return this.db.prepare(`SELECT COALESCE(SUM(cost_total), 0) AS usd, COUNT(*) AS requests,
+      COUNT(*) FILTER (WHERE json_extract(billing, '$.rule') = 'unknown') AS unknown
+      FROM costs WHERE timestamp >= ?`).get(since) as { usd: number; requests: number; unknown: number };
   }
 
   /** 拿时间窗口内独立 session 数（DISTINCT session_id）。 */
@@ -190,6 +202,7 @@ export class BudgetDb {
       model: string; input_tokens: number; output_tokens: number;
       cache_read: number; cache_write: number;
       cost_input: number; cost_output: number; cost_cache_read: number; cost_cache_write: number; cost_total: number;
+      billing: string | null;
       tool_name: string | null; task_id: string | null;
     }[];
 
@@ -210,6 +223,7 @@ export class BudgetDb {
         cacheWrite: r.cost_cache_write,
         total: r.cost_total,
       },
+      billing: r.billing ? JSON.parse(r.billing) : undefined,
       toolName: r.tool_name ?? undefined,
       taskId: r.task_id ?? undefined,
     }));

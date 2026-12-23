@@ -26,6 +26,8 @@ export interface BudgetConfig {
   softLimitRatio: number; // default 0.8
   hardLimitRatio: number; // default 1.0
 
+  providerMultipliers?: Record<string, number>;
+  modelRates?: Record<string, Record<string, import("./core/billing.js").Rates>>;
   /** 价格锚点：followModel=跟随模型原生币种，cny/usd=统一展示币种。 */
   pricingAnchor?: "followModel" | "cny" | "usd";
   /** 价格表更新日期（MVP 为内置价格表状态日期）。 */

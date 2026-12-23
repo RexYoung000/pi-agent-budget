@@ -154,3 +154,40 @@ test("恢复会话后新增消费必须累加到已记录的历史金额上", as
   assert.equal(tracker.sessionModelUsd("resumed", "group/rex-auto"), 5.5);
   assert.equal(tracker.sessionUsd("resumed"), 5.5);
 });
+
+test("自定义计价联动底栏、硬限与导出，按 ID 而不是显示名累计", async () => {
+  saveConfig({ ...DEFAULT_CONFIG, session: { usd: 8 }, exchangeRate: { mode: "fixed", fixedRate: 7 } });
+  const handlers = new Map<string, Function>();
+  let command!: Function;
+  extension({
+    on: (name: string, fn: Function) => handlers.set(name, fn),
+    registerCommand: (_: string, entry: { handler: Function }) => { command = entry.handler; },
+  } as never);
+  let widget = "";
+  const sessionId = randomUUID();
+  const ctx = {
+    hasUI: true, mode: "tui", cwd: scratch, model: { provider: "p", id: "m", name: "Display name" },
+    sessionManager: { getSessionFile: () => sessionId },
+    ui: { notify() {}, select: async () => undefined,
+      setWidget: (_: string, factory: Function) => { if (factory) widget = factory().render(100).join(" "); } },
+  };
+  const request = () => handlers.get("message_end")!({ message: { role: "assistant", provider: "p", model: "m",
+    usage: { input: 1e6, cost: { input: 10, total: 10 } } } }, ctx);
+  const input = () => handlers.get("input")!({ source: "interactive" }, ctx);
+  try {
+    await handlers.get("session_start")!({}, ctx);
+    await command("multiplier 0.5", ctx);
+    await request();
+    assert.match(widget, /\$5\.00/);
+    assert.equal((await input()).action, "continue");
+    await command("price 4 10 0.2 2", ctx);
+    await request();
+    assert.match(widget, /\$9\.00/);
+    assert.equal((await input()).action, "handled");
+    const db = await BudgetDb.open();
+    try {
+      assert.equal(db.modelReference(sessionId,"m").usd, 20);
+      assert.deepEqual(db.getAllCosts().filter(r => r.sessionId === sessionId).map(r => r.billing?.rule).sort(), ["model", "multiplier"]);
+    } finally { db.close(); }
+  } finally { await handlers.get("session_shutdown")!({}, ctx); }
+});

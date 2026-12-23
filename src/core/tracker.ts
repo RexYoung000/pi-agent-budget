@@ -68,6 +68,7 @@ export function createTracker(db: BudgetDb): Tracker {
         cacheRead: rec.cacheRead,
         cacheWrite: rec.cacheWrite,
         cost: rec.cost,
+        billing: rec.billing,
         toolName: rec.toolName,
         taskId: rec.taskId,
       };

@@ -6,6 +6,19 @@ Track token usage and costs as you chat with AI. A live widget sits below the in
 
 ---
 
+## Check and adjust pricing
+
+`/budget price` shows the selected provider/model, Pi rates and active rule. Rates are **USD per million tokens**, in order: input, output, cache read, cache write. Commands target the currently selected provider/model:
+
+```
+/budget multiplier 0.5        # half the reference cost for this provider
+/budget price 2 10 0.2 2      # flat rates for this provider + model, instead of multiplier
+/budget price reset           # remove this model override
+/budget multiplier reset      # remove this provider multiplier
+```
+
+A zero multiplier or four zero rates explicitly track free usage. Changes affect future requests only. Budget checks, widget and reports use estimated spend, not verified invoice charges. Reference uses Pi usage cost, or, if absent, Pi model rates including tiers, then an exact built-in ID. Pi zero is not repriced. Unknown costs are excluded; totals can be incomplete. Old records have no reference breakdown. Pi catalog updates are managed by Pi (`pi update --models` on supported versions).
+
 ## Features
 
 - 👁️ **Real-time cost tracking** — every assistant message is recorded: tokens × pricing = cost
@@ -89,7 +102,7 @@ Language changes only UI text, not currency. The dashboard budget page, overview
 - **Fixed:** `/budget fx fixed 7.1` uses exactly 7.1 CNY per USD and disables online updates. `/budget fx auto` restores automatic mode.
 - The dashboard **Pricing** tab shows the rate, mode, source/status and actual data date. It can switch modes and **Refresh exchange rate** immediately. Arbitrary fixed values can be entered with the command above.
 - Requests time out after five seconds. Offline/failure preserves the last saved valid rate; without one, the UI labels the built-in **7.2** reference. Failed requests do not update the data date. `PI_OFFLINE=1` disables FX requests too.
-- New token-based cost estimates, budget input, widget, overview and reports use the same rate. Existing USD records and budgets are never recalculated. Rates are daily references, not real-time payment settlement rates. Model prices remain the built-in table; refreshing FX does not change them.
+- New token-based cost estimates, budget input, widget, overview and reports use the same rate. Existing USD records and budgets are never recalculated. Rates are daily references, not real-time payment settlement rates. Refreshing FX does not update model prices.
 
 ---
 

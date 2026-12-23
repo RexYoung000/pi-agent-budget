@@ -20,6 +20,19 @@ export const LOCALE_LABELS: Record<Locale, string> = {
 
 /** 翻译键定义 */
 export interface Translations {
+  "billing.reference": string;
+  "billing.spend": string;
+  "billing.order": string;
+  "billing.factor": string;
+  "billing.flat": string;
+  "billing.unknown": string;
+  "billing.missing": string;
+  "billing.zero": string;
+  "billing.builtin": string;
+  "billing.catalog": string;
+  "billing.pi": string;
+  "billing.tier": string;
+  "billing.active": string;
   "fx.mode": string;
   "fx.mode.description": string;
   "fx.fixed": string;
@@ -447,6 +460,19 @@ const en: Translations = {
   "log.hardLimitError": "Hard limit popup failed",
   "log.softLimitError": "Soft limit popup failed",
   "log.configLoadError": "loadConfig failed, using defaults",
+  "billing.reference": "Reference",
+  "billing.spend": "Est. spend",
+  "billing.order": "Input / output / cache read / cache write",
+  "billing.factor": "Provider multiplier",
+  "billing.flat": "Model flat rates",
+  "billing.unknown": "Unpriced · excluded",
+  "billing.missing": "No reference",
+  "billing.zero": "Pi zero · unverified",
+  "billing.builtin": "Built-in estimate",
+  "billing.catalog": "Pi model rates",
+  "billing.pi": "Pi usage",
+  "billing.tier": "Context",
+  "billing.active": "Budget rule",
   "fx.mode": "Exchange-rate mode",
   "fx.mode.description": "Automatic daily refresh or fixed rate. Set a value with /budget fx fixed <rate>.",
   "fx.fixed": "Fixed",
@@ -656,6 +682,19 @@ const zhCN: Translations = {
   "log.hardLimitError": "硬限弹窗失败",
   "log.softLimitError": "软限弹窗失败",
   "log.configLoadError": "loadConfig 失败，使用默认值",
+  "billing.reference": "参考费用",
+  "billing.spend": "预估成本",
+  "billing.order": "输入 / 输出 / 缓存读取 / 缓存写入",
+  "billing.factor": "服务商倍率",
+  "billing.flat": "模型固定单价",
+  "billing.unknown": "价格未知 · 未计入",
+  "billing.missing": "缺少参考价",
+  "billing.zero": "Pi 返回零 · 未确认免费",
+  "billing.builtin": "内置估算",
+  "billing.catalog": "Pi 模型单价",
+  "billing.pi": "Pi 请求费用",
+  "billing.tier": "上下文",
+  "billing.active": "预算计价规则",
   "fx.mode": "汇率模式",
   "fx.mode.description": "自动每日更新或固定汇率。用 /budget fx fixed <汇率> 设置固定值。",
   "fx.fixed": "固定",
@@ -865,6 +904,19 @@ const ja: Translations = {
   "log.hardLimitError": "ハードリミットポップアップエラー",
   "log.softLimitError": "ソフトリミットポップアップエラー",
   "log.configLoadError": "loadConfig 失敗、デフォルト値を使用",
+  "billing.reference": "参考費用",
+  "billing.spend": "推定費用",
+  "billing.order": "入力 / 出力 / キャッシュ読込 / 書込",
+  "billing.factor": "提供元の倍率",
+  "billing.flat": "モデル固定単価",
+  "billing.unknown": "価格不明・集計対象外",
+  "billing.missing": "参考価格なし",
+  "billing.zero": "Pi ゼロ・無料未確認",
+  "billing.builtin": "内蔵推定",
+  "billing.catalog": "Pi モデル単価",
+  "billing.pi": "Pi 使用料",
+  "billing.tier": "コンテキスト",
+  "billing.active": "予算ルール",
   "fx.mode": "為替モード",
   "fx.mode.description": "毎日自動更新または固定。/budget fx fixed <レート> で設定。",
   "fx.fixed": "固定",
@@ -1074,6 +1126,19 @@ const ko: Translations = {
   "log.hardLimitError": "하드 리밋 팝업 오류",
   "log.softLimitError": "소프트 리밋 팝업 오류",
   "log.configLoadError": "loadConfig 실패, 기본값 사용",
+  "billing.reference": "참고 비용",
+  "billing.spend": "예상 비용",
+  "billing.order": "입력 / 출력 / 캐시 읽기 / 쓰기",
+  "billing.factor": "제공사 배율",
+  "billing.flat": "모델 고정 단가",
+  "billing.unknown": "가격 미상 · 제외",
+  "billing.missing": "참고 가격 없음",
+  "billing.zero": "Pi 0 · 무료 미확인",
+  "billing.builtin": "기본 추정",
+  "billing.catalog": "Pi 모델 단가",
+  "billing.pi": "Pi 사용 비용",
+  "billing.tier": "컨텍스트",
+  "billing.active": "예산 규칙",
   "fx.mode": "환율 모드",
   "fx.mode.description": "매일 자동 업데이트 또는 고정. /budget fx fixed <환율>로 설정.",
   "fx.fixed": "고정",

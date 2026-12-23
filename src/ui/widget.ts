@@ -19,6 +19,7 @@ export type WidgetLevel = "ok" | "warn" | "soft" | "hard";
 export interface WidgetState {
   model: string;
   usedUsd: number;
+  incomplete?: boolean;
   budgetUsd: number;
   /** 上下文窗口使用情况（来自 pi getContextUsage） */
   context?: {
@@ -86,7 +87,7 @@ export function renderWidgetLines(state: WidgetState, wc: WidgetConfig, theme?: 
   if (wc.compact) {
     const parts: string[] = [];
     parts.push(dot);
-    parts.push(`${sym}${state.usedUsd.toFixed(2)}`);
+    parts.push(`${state.incomplete ? "? " : ""}${sym}${state.usedUsd.toFixed(2)}`);
     if (state.budgetUsd > 0) {
       parts.push(`/${sym}${state.budgetUsd.toFixed(2)}`);
     }
@@ -106,7 +107,7 @@ export function renderWidgetLines(state: WidgetState, wc: WidgetConfig, theme?: 
   // 成本
   const costParts: string[] = [];
   if (wc.showModel === false) costParts.push(dot);
-  costParts.push(`${sym}${state.usedUsd.toFixed(2)}`);
+  costParts.push(`${state.incomplete ? "? " : ""}${sym}${state.usedUsd.toFixed(2)}`);
   if (state.budgetUsd > 0) {
     costParts.push(`/${sym}${state.budgetUsd.toFixed(2)}`);
     // 进度条

@@ -30,10 +30,11 @@ import {
   applyUnset,
   fmtUsd,
 } from "./commands/set.js";
-import { renderOverview, type OverviewInput } from "./commands/overview.js";
+import { bill, changeRule, fields, type Billing } from "./core/billing.js";
+import { priceRows } from "./commands/prices.js";
 import { parseRange, parseByDim, runReport, runBy, rangeToSince, type ReportRange } from "./commands/report.js";
 import { openWidgetSettings, openFullSettings, createSettingsListForDashboard, createBudgetListForDashboard, createPricingListForDashboard } from "./commands/config.js";
-import { getPricingInfo, formatMoney, usdToDisplay, formatUsdInCurrency, currencyLabel, calculateCostFromTokens, lookupModelPrice, displayToUsd } from "./core/pricing.js";
+import { getPricingInfo, formatMoney, usdToDisplay, formatUsdInCurrency, currencyLabel, displayToUsd } from "./core/pricing.js";
 import { effectiveExchangeRate, fetchExchangeRate, shouldRefreshExchangeRate, validExchangeRate } from "./core/exchange-rate.js";
 import { parseExportFormat, runExport as runExportCommand } from "./commands/export.js";
 
@@ -110,7 +111,8 @@ export default function (pi: ExtensionAPI) {
   // 软限去重：每个 session 在同一阈值下只弹一次；直到用户调高预算或跨过硬限
   const softLimitAlreadyShown = new Set<string>();
   // 上次请求快照（供 /budget 总览显示）
-  let lastRequestSnap: OverviewInput["lastRequest"] | undefined;
+  const incompleteModels = new Set<string>();
+  let lastRequestSnap: { model: string; billing: Billing; costUsd: number; inputTokens: number; outputTokens: number } | undefined;
 
   async function getDb(): Promise<BudgetDb> {
     if (!dbPromise) {
@@ -169,12 +171,13 @@ export default function (pi: ExtensionAPI) {
     lastUsedUsd = usedUsd;
     const wc = widgetConfig();
     const context = ctx.getContextUsage?.();
-    const pricing = getPricingInfo(config, modelDisplay);
+    const pricing = getPricingInfo(config, ctx.model?.id ?? modelDisplay);
     const state: WidgetState = {
       model: modelDisplay,
       usedUsd: usdToDisplay(usedUsd, pricing.displayCurrency, pricing.exchangeRate),
       budgetUsd: usdToDisplay(config.session?.usd ?? 0, pricing.displayCurrency, pricing.exchangeRate),
       currencySymbol: pricing.symbol,
+      incomplete: incompleteModels.has(ctx.model?.id ?? modelDisplay),
       context: context ? { tokens: context.tokens, contextWindow: context.contextWindow, percent: context.percent } : undefined,
     };
     // 消息发起时 Pi 可能还未把最新消息计入上下文，消息结束后也不会再触发刷新；
@@ -207,7 +210,7 @@ export default function (pi: ExtensionAPI) {
     if (status.level === "hard") return;
 
     // 同一 session 同一阈值只弹一次
-    const key = `${sessionId}:${status.threshold.toFixed(6)}`;
+    const key = `${sessionId}:${modelName}:${status.threshold.toFixed(6)}`;
     if (softLimitAlreadyShown.has(key)) return;
     softLimitAlreadyShown.add(key);
 
@@ -248,50 +251,16 @@ export default function (pi: ExtensionAPI) {
   pi.on("message_end", async (event, ctx) => {
     if (event.message.role !== "assistant") return;
 
-    const message = event.message as {
-      model?: string;
-      content?: unknown;
-      usage?: {
-        input?: number;
-        output?: number;
-        cacheRead?: number;
-        cacheWrite?: number;
-        cost?: {
-          input?: number;
-          output?: number;
-          cacheRead?: number;
-          cacheWrite?: number;
-          total?: number;
-        };
-      };
-    };
-
+    const message = event.message;
     const usage = message.usage;
-    const costTotal = usage?.cost?.total;
-    const providerHasCost = costTotal != null && costTotal > 0;
-
-    // 若 provider 未返回 cost 或 cost=0，按 tokens × 内置价格表兜底计算
-    const fallback = !providerHasCost
-      ? calculateCostFromTokens(
-          usage?.input ?? 0,
-          usage?.output ?? 0,
-          usage?.cacheRead ?? 0,
-          usage?.cacheWrite ?? 0,
-          message.model,
-          effectiveExchangeRate(config),
-        )
-      : null;
-    const actualTotal = providerHasCost ? costTotal! : (fallback?.total ?? 0);
-
-    if (actualTotal <= 0 && (usage?.input ?? 0) + (usage?.output ?? 0) === 0) {
-      console.warn(
-        `[pi-budget] ${t("log.costMissing", { model: message.model ?? "?" })}`,
-      );
-      return;
-    }
+    if (!usage || (!fields.some(key => (usage[key] ?? 0) > 0) && !(usage.cost?.total > 0))) return;
+    const modelName = message.model || ctx.model?.id || "unknown";
+    const provider = message.provider || (ctx.model?.id === modelName ? ctx.model.provider : undefined) || "";
+    const catalog = ctx.model?.id === modelName && ctx.model.provider === provider
+      ? ctx.model.cost : ctx.modelRegistry?.find(provider, modelName)?.cost;
+    const { cost, billing } = bill(config, provider, modelName, usage, catalog);
 
     try {
-      const db = await getDb();
       const tracker = await getTracker();
       const sessionId = getSessionId(ctx);
       const projectId = getProjectIdForCwd(ctx.cwd);
@@ -299,35 +268,30 @@ export default function (pi: ExtensionAPI) {
       tracker.record({
         sessionId,
         projectId,
-        model: message.model ?? "unknown",
+        model: modelName,
         inputTokens: usage?.input ?? 0,
         outputTokens: usage?.output ?? 0,
         cacheRead: usage?.cacheRead ?? 0,
         cacheWrite: usage?.cacheWrite ?? 0,
-        cost: {
-          input: fallback?.inputCost ?? usage?.cost?.input ?? 0,
-          output: fallback?.outputCost ?? usage?.cost?.output ?? 0,
-          cacheRead: fallback?.cacheReadCost ?? usage?.cost?.cacheRead ?? 0,
-          cacheWrite: fallback?.cacheWriteCost ?? usage?.cost?.cacheWrite ?? 0,
-          total: actualTotal,
-        },
+        cost,
+        billing,
         toolName: lastToolName(message),
       });
 
+      if (billing.rule === "unknown") incompleteModels.add(modelName);
       lastRequestSnap = {
-        costUsd: actualTotal,
+        model: modelName, billing, costUsd: cost.total,
         inputTokens: usage?.input ?? 0,
         outputTokens: usage?.output ?? 0,
       };
 
       // 当前模型消耗（不是全会话总计），切换模型后独立计数
-      const modelName = message.model ?? currentModelDisplay;
       const usedModelUsd = modelName ? tracker.sessionModelUsd(sessionId, modelName) : tracker.sessionUsd(sessionId);
 
       if (uiRef) refreshWidget(uiRef, ctx, usedModelUsd);
 
       // 软限检查（不阻塞主流程，独立 catch）
-      if (uiRef) {
+      if (uiRef && ctx.hasUI) {
         const uiForCard: Pick<ExtensionUIContext, "select" | "input" | "notify"> = ctx.ui;
         maybeShowSoftLimit(uiForCard, sessionId, usedModelUsd, modelName).catch(() => {});
       }
@@ -342,6 +306,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     try {
       uiRef = ctx.ui;
+      lastRequestSnap = undefined;
+      incompleteModels.clear();
       fxController.abort();
       fxController = new AbortController();
       fxRevision++;
@@ -356,7 +322,8 @@ export default function (pi: ExtensionAPI) {
       let usedUsd = 0;
       try {
         const tracker = await getTracker();
-        usedUsd = tracker.refreshSession(sessionId);
+        if (ctx.model?.id && (await getDb()).modelReference(sessionId, ctx.model.id).unknown) incompleteModels.add(ctx.model.id);
+        usedUsd = ctx.model?.id ? tracker.sessionModelUsd(sessionId, ctx.model.id) : tracker.refreshSession(sessionId);
       } catch {
         // ignore
       }
@@ -373,12 +340,13 @@ export default function (pi: ExtensionAPI) {
     try {
       if (!uiRef) uiRef = ctx.ui;
       const sessionId = getSessionId(ctx);
-      const newModel = event.model?.name ?? event.model?.id ?? currentModelDisplay;
+      const newModel = event.model?.id ?? event.model?.name ?? currentModelDisplay;
       currentModelDisplay = newModel;
       // 切换模型后，只显示新模型的消耗
       let usedModelUsd = 0;
       try {
         const tracker = await getTracker();
+        if ((await getDb()).modelReference(sessionId, newModel).unknown) incompleteModels.add(newModel);
         usedModelUsd = tracker.sessionModelUsd(sessionId, newModel);
       } catch {
         // ignore
@@ -439,7 +407,7 @@ export default function (pi: ExtensionAPI) {
     if (!budget || budget <= 0) return { action: "continue" as const };
 
     // 按当前模型消耗做硬限检查（切换模型后独立计数）
-    const modelName = ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay;
+    const modelName = ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay;
     let usedUsd = 0;
     try {
       const tracker = await getTracker();
@@ -500,10 +468,31 @@ export default function (pi: ExtensionAPI) {
       const [sub, ...rest] = trimmed.split(/\s+/);
       const restStr = rest.join(" ");
 
+      if (sub === "price" || sub === "multiplier") {
+        const selected = ctx.model;
+        if (!selected?.provider || !selected.id) {
+          ctx.ui.notify(t("pricing.provider.unknown"), "warning");
+          return;
+        }
+        const { provider, id } = selected;
+        const help = "/budget price 2 10 0.2 2  ·  /budget price reset\n/budget multiplier 0.5  ·  /budget multiplier reset";
+        if (rest.length) {
+          const next = changeRule(config, provider, id, sub, rest);
+          if (!next) {
+            ctx.ui.notify(`${t("billing.order")} (USD / 1M)\n${help}`, "warning");
+            return;
+          }
+          replaceConfig(next, ctx);
+        }
+        const rows = priceRows(config, provider, id, selected.cost);
+        ctx.ui.notify([`${provider} / ${id}`, ...rows.map(row => `${row.label}: ${row.currentValue}`), help].join("\n"), "info");
+        return;
+      }
+
       if (sub === "fx") {
         const [action, raw, ...extra] = rest;
         if (!action) {
-          const info = getPricingInfo(config, ctx.model?.name ?? ctx.model?.id);
+          const info = getPricingInfo(config, ctx.model?.id ?? ctx.model?.name);
           ctx.ui.notify(`1 USD = ${info.exchangeRate} CNY · ${t(config.exchangeRate?.mode === "fixed" ? "fx.fixed" : "fx.auto")} · ${info.fxDate ?? t("pricing.fxDate.notNeeded")}`, "info");
         } else if (action === "fixed" && raw && !extra.length && validExchangeRate(Number(raw))) {
           const next = { ...config, exchangeRate: { ...config.exchangeRate, mode: "fixed" as const, fixedRate: Number(raw) } };
@@ -554,10 +543,12 @@ export default function (pi: ExtensionAPI) {
 
   async function runOverviewCommand(ctx: ExtensionCommandContext): Promise<void> {
     const sessionId = getSessionId(ctx);
-    const modelName = ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay;
+    const modelName = ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay;
     let usedUsd = 0;
+    let reference: ReturnType<BudgetDb["modelReference"]> | undefined;
     try {
       const tracker = await getTracker();
+      reference = (await getDb()).modelReference(sessionId, modelName);
       // 按当前模型消耗（切换模型后独立计数）
       usedUsd = modelName ? tracker.sessionModelUsd(sessionId, modelName) : tracker.sessionUsd(sessionId);
     } catch { /* ignore */ }
@@ -569,12 +560,21 @@ export default function (pi: ExtensionAPI) {
       const budgetUsd = config.session?.usd;
       const status = checkSessionLimit(usedUsd, budgetUsd ?? 0, config);
       const lines: string[] = [];
-      lines.push(`${t("overview.sessionCost")}: ${formatUsdInCurrency(usedUsd, pricing.displayCurrency, pricing.exchangeRate)}${budgetUsd && budgetUsd > 0 ? ` / ${formatUsdInCurrency(budgetUsd, pricing.displayCurrency, pricing.exchangeRate)}` : ` (${t("overview.noBudget")})`}`);
+      lines.push(`${t("billing.spend")}: ${formatUsdInCurrency(usedUsd, pricing.displayCurrency, pricing.exchangeRate)}${budgetUsd && budgetUsd > 0 ? ` / ${formatUsdInCurrency(budgetUsd, pricing.displayCurrency, pricing.exchangeRate)}` : ` (${t("overview.noBudget")})`}`);
+      if (reference) {
+        const amount = reference.usd == null ? "—" : formatUsdInCurrency(reference.usd, pricing.displayCurrency, pricing.exchangeRate);
+        lines.push(`${t("billing.reference")}: ${amount}${reference.missing ? ` · ${t("billing.missing")} ×${reference.missing}` : ""}`);
+        if (reference.unknown) lines.push(`⚠ ${t("billing.unknown")} ×${reference.unknown}`);
+        if (reference.zeros) lines.push(`${t("billing.zero")} ×${reference.zeros}`);
+      }
       lines.push(`${t("overview.model")}: ${modelName || t("report.unknown")}`);
       lines.push(`${t("pricing.nativeCurrency")}: ${currencyLabel(pricing.nativeCurrency)}`);
       lines.push(`${t("overview.sessionContext")}: ${sessionId}`);
-      if (lastRequestSnap) {
-        lines.push(`${t("overview.last")}: ${formatUsdInCurrency(lastRequestSnap.costUsd, pricing.displayCurrency, pricing.exchangeRate)} (${t("overview.inputTokens", { count: lastRequestSnap.inputTokens })} / ${t("overview.outputTokens", { count: lastRequestSnap.outputTokens })})`);
+      if (lastRequestSnap?.model === modelName) {
+        const { billing } = lastRequestSnap;
+        const basis = billing.rule === "model" ? t("billing.flat") : billing.rule === "multiplier" ? `×${billing.multiplier}` : t("billing.reference");
+        lines.push(`${billing.provider} · ${t(`billing.${billing.source}`)} → ${basis}`);
+        lines.push(`${t("overview.last")}: ${billing.rule === "unknown" ? "—" : formatUsdInCurrency(lastRequestSnap.costUsd, pricing.displayCurrency, pricing.exchangeRate)} (${t("overview.inputTokens", { count: lastRequestSnap.inputTokens })} / ${t("overview.outputTokens", { count: lastRequestSnap.outputTokens })})`);
       }
       if (context) {
         const tokens = context.tokens ?? 0;
@@ -605,7 +605,7 @@ export default function (pi: ExtensionAPI) {
           }),
           pricingFactory: () => createPricingListForDashboard(config, modelName, (c) => {
             replaceConfig(c, ctx);
-          }, () => { void updateExchangeRate(ctx, true); }),
+          }, () => { void updateExchangeRate(ctx, true); }, ctx.model),
           settingsFactory: () => createSettingsListForDashboard(config, modelName, (c) => {
             replaceConfig(c, ctx);
           }),
@@ -637,7 +637,7 @@ export default function (pi: ExtensionAPI) {
     }
     // 立刻刷新 widget（按当前模型消耗）
     if (uiRef) {
-      const modelName = ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay;
+      const modelName = ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay;
       let usedModelUsd = 0;
       try {
         const tracker = await getTracker();
@@ -655,7 +655,7 @@ export default function (pi: ExtensionAPI) {
     config = applyUnset(scope, config);
     if (uiRef) {
       const sessionId = getSessionId(ctx);
-      const modelName = ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay;
+      const modelName = ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay;
       let usedModelUsd = 0;
       try {
         const tracker = await getTracker();
@@ -679,7 +679,7 @@ export default function (pi: ExtensionAPI) {
     }
     try {
       const db = await getDb();
-      await runReport(db, range, ctx, getPricingInfo(config, ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay).displayCurrency, effectiveExchangeRate(config));
+      await runReport(db, range, ctx, getPricingInfo(config, ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay).displayCurrency, effectiveExchangeRate(config));
     } catch (err) {
       ctx.ui.notify(t("report.generationFailed") + `: ${(err as Error).message}`, "error");
     }
@@ -700,7 +700,7 @@ export default function (pi: ExtensionAPI) {
     }
     try {
       const db = await getDb();
-      await runBy(db, dim, range, ctx, getPricingInfo(config, ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay).displayCurrency, effectiveExchangeRate(config));
+      await runBy(db, dim, range, ctx, getPricingInfo(config, ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay).displayCurrency, effectiveExchangeRate(config));
     } catch (err) {
       ctx.ui.notify(t("error.sliceFailed") + `: ${(err as Error).message}`, "error");
     }
@@ -709,7 +709,7 @@ export default function (pi: ExtensionAPI) {
   async function runConfigCommand(ctx: ExtensionCommandContext): Promise<void> {
     if (!ctx.hasUI || ("mode" in ctx && ctx.mode !== "tui")) return;
     try {
-      await openFullSettings(config, ctx.ui, (c) => { replaceConfig(c, ctx); }, ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay);
+      await openFullSettings(config, ctx.ui, (c) => { replaceConfig(c, ctx); }, ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay);
       refreshWidgetAfterConfig(ctx);
     } catch (err) {
       ctx.ui.notify(t("error.settingsFailed") + `: ${(err as Error).message}`, "error");
@@ -719,7 +719,7 @@ export default function (pi: ExtensionAPI) {
   async function runWidgetCommand(ctx: ExtensionCommandContext): Promise<void> {
     if (!ctx.hasUI || ("mode" in ctx && ctx.mode !== "tui")) return;
     try {
-      await openWidgetSettings(config, ctx.ui, (c) => { replaceConfig(c, ctx); }, ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay);
+      await openWidgetSettings(config, ctx.ui, (c) => { replaceConfig(c, ctx); }, ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay);
       refreshWidgetAfterConfig(ctx);
     } catch (err) {
       ctx.ui.notify(t("error.settingsFailed") + `: ${(err as Error).message}`, "error");
@@ -731,7 +731,7 @@ export default function (pi: ExtensionAPI) {
     if (config.locale) setLocale(config.locale);
     if (!uiRef) return;
     const sessionId = getSessionId(ctx);
-    const modelName = ctx.model?.name ?? ctx.model?.id ?? currentModelDisplay;
+    const modelName = ctx.model?.id ?? ctx.model?.name ?? currentModelDisplay;
     const ui = uiRef;
     getTracker().then((tracker) => {
       if (uiRef !== ui) return; // A closed or replaced session must not receive a pending refresh.

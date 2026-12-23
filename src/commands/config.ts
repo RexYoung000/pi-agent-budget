@@ -1,3 +1,4 @@
+import { priceRows } from "./prices.js";
 /**
  * /budget TUI 设置构建器
  *
@@ -221,6 +222,7 @@ export function createPricingListForDashboard(
   model: string | undefined,
   onSave: (config: BudgetConfig) => void,
   onRefresh: () => void = () => {},
+  selected?: { provider: string; cost?: import("../core/billing.js").Catalog },
 ): LocalizedSettingsList {
   let current = clone(initialConfig);
   const info = getPricingInfo(current, model);
@@ -228,10 +230,10 @@ export function createPricingListForDashboard(
   const items: LocalizedSettingItem[] = [
     { id: "anchor", label: t("pricing.anchor"), description: t("pricing.anchor.description"), currentValue: anchorLabel(info.anchor), values: ANCHOR_KEYS.map(anchorLabel) },
     { id: "model", label: t("pricing.currentModel"), description: t("pricing.currentModel.description"), currentValue: info.model },
-    { id: "provider", label: t("pricing.provider"), description: t("pricing.provider.description"), currentValue: info.provider },
+    { id: "provider", label: t("pricing.provider"), description: selected?.provider ?? t("pricing.provider.description"), currentValue: selected?.provider ?? info.provider },
     { id: "nativeCurrency", label: t("pricing.nativeCurrency"), description: t("pricing.nativeCurrency.description"), currentValue: currencyLabel(info.nativeCurrency) },
     { id: "displayCurrency", label: t("pricing.displayCurrency"), description: t("pricing.displayCurrency.description"), currentValue: currencyLabel(info.displayCurrency) },
-    { id: "priceDate", label: t("pricing.priceDate"), description: t("pricing.priceDate.description"), currentValue: info.priceDate },
+    ...priceRows(current, selected?.provider ?? "", info.model, selected?.cost),
     { id: "fxMode", label: t("fx.mode"), description: t("fx.mode.description"), currentValue: t(current.exchangeRate?.mode === "fixed" ? "fx.fixed" : "fx.auto"), values: [t("fx.auto"), t("fx.fixed")] },
     { id: "fxRate", label: t("fx.rate"), description: t("fx.rate.description"), currentValue: `1 USD = ${info.exchangeRate} CNY` },
     { id: "fxStatus", label: t("fx.status"), description: current.exchangeRate?.mode !== "fixed" && current.exchangeRate?.lastError ? t("fx.failure") : t("fx.source.description"), currentValue: `${current.exchangeRate?.mode !== "fixed" && current.exchangeRate?.lastError ? t("fx.failed") + " · " : ""}${t(info.fxSource === "fixed" ? "fx.fixed" : info.fxSource === "cached" ? "fx.cached" : "fx.builtin")}` },

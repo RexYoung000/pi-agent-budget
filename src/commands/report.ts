@@ -92,7 +92,7 @@ export async function runReport(
     byTool,
   };
 
-  const text = renderReport(input);
+  const text = renderReport(input) + missingNotice(totals.unknown);
   ctx.ui.notify(text, "info");
   return text;
 }
@@ -122,7 +122,7 @@ export async function runBy(
     rows,
   };
 
-  const text = renderByDimension(input);
+  const text = renderByDimension(input) + missingNotice(totals.unknown);
   ctx.ui.notify(text, "info");
   return text;
 }
@@ -142,4 +142,8 @@ export function parseByDim(arg: string | undefined): "model" | "tool" | "session
     default:
       return undefined;
   }
+}
+
+function missingNotice(count: number) {
+  return count ? `\n⚠ ${t("billing.unknown")} ×${count}` : "";
 }

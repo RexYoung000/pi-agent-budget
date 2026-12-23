@@ -24,8 +24,6 @@ export interface PricingInfo {
   fxDate?: string;
   exchangeRate: number;
   fxSource: "fixed" | "cached" | "builtin";
-  source: "builtin";
-  status: "latest" | "updated";
 }
 
 /** 模型价格（单位：USD 或 CNY / 1M tokens） */
@@ -111,83 +109,10 @@ const BUILTIN_PRICES: Record<string, ModelPrice> = {
   "minimax":              { input: 0.30,  output: 1.20,  cacheWrite: 0.375, cacheRead: 0.06 },
 };
 
-/** 默认价格（未匹配到模型时）：约 Claude Sonnet 级别 $3/$15 */
-const DEFAULT_PRICE: ModelPrice = { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.30 };
-
-/** 按模型名模糊匹配价格表，返回 USD 价格。 */
-export function lookupModelPrice(model?: string): ModelPrice {
-  const name = (model ?? "unknown").toLowerCase().replace(/[\s._@\/]/g, "-");
-
-  // 1. Claude 家族匹配
-  if (/claude|anthropic/.test(name)) {
-    if (/opus/i.test(name)) return BUILTIN_PRICES["claude-opus"]!;
-    if (/haiku/i.test(name)) return BUILTIN_PRICES["claude-haiku"]!;
-    if (/sonnet/i.test(name)) return BUILTIN_PRICES["claude-sonnet"]!;
-    return BUILTIN_PRICES["claude-sonnet"]!; // default to sonnet pricing
-  }
-
-  // 2. OpenAI 家族匹配
-  if (/openai|gpt|o[0-9]/.test(name)) {
-    if (/gpt-5\.5/.test(name)) return BUILTIN_PRICES["gpt-5.5"]!;
-    if (/gpt-5\.4.*mini/.test(name)) return BUILTIN_PRICES["gpt-5.4-mini"]!;
-    if (/gpt-5\.4/.test(name)) return BUILTIN_PRICES["gpt-5.4"]!;
-    if (/gpt-4\.1.*mini/.test(name)) return BUILTIN_PRICES["gpt-4.1-mini"]!;
-    if (/gpt-4\.1.*nano/.test(name)) return BUILTIN_PRICES["gpt-4.1-nano"]!;
-    if (/gpt-4\.1/.test(name)) return BUILTIN_PRICES["gpt-4.1"]!;
-    if (/gpt-4o.*mini/.test(name)) return BUILTIN_PRICES["gpt-4o-mini"]!;
-    if (/gpt-4o/.test(name)) return BUILTIN_PRICES["gpt-4o"]!;
-    if (/o4.*mini/i.test(name)) return BUILTIN_PRICES["o4-mini"]!;
-    if (/\bo3\b/i.test(name)) return BUILTIN_PRICES["o3"]!;
-    return BUILTIN_PRICES["gpt-4o"]!;
-  }
-
-  // 3. Gemini 家族匹配
-  if (/gemini|google/.test(name)) {
-    if (/gemini-3\.5.*flash/.test(name)) return BUILTIN_PRICES["gemini-3.5-flash"]!;
-    if (/gemini-3\.1.*pro/.test(name)) return BUILTIN_PRICES["gemini-3.1-pro"]!;
-    if (/gemini-3\.1.*flash.*lite/.test(name)) return BUILTIN_PRICES["gemini-3.1-flash-lite"]!;
-    if (/gemini-2\.5.*pro/.test(name)) return BUILTIN_PRICES["gemini-2.5-pro"]!;
-    if (/gemini-2\.5.*flash/.test(name)) return BUILTIN_PRICES["gemini-2.5-flash"]!;
-    if (/gemini-2\.0.*flash/.test(name)) return BUILTIN_PRICES["gemini-2.0-flash"]!;
-    if (/flash.*lite/.test(name)) return BUILTIN_PRICES["gemini-3.1-flash-lite"]!;
-    if (/flash/.test(name)) return BUILTIN_PRICES["gemini-3.5-flash"]!;
-    if (/pro/.test(name)) return BUILTIN_PRICES["gemini-3.1-pro"]!;
-    return BUILTIN_PRICES["gemini-2.5-pro"]!;
-  }
-
-  // 4. DeepSeek 家族匹配
-  if (/deepseek/.test(name)) {
-    if (/v4.*pro|pro/.test(name)) return BUILTIN_PRICES["deepseek-v4-pro"]!;
-    if (/reasoner|r1/i.test(name)) return BUILTIN_PRICES["deepseek-reasoner"]!;
-    return BUILTIN_PRICES["deepseek-v4-flash"]!;
-  }
-
-  // 5. Qwen 家族匹配
-  if (/qwen|通义|tongyi|dashscope/.test(name)) {
-    if (/max/i.test(name)) return BUILTIN_PRICES["qwen-max"]!;
-    if (/plus/i.test(name)) return BUILTIN_PRICES["qwen-plus"]!;
-    if (/turbo/i.test(name)) return BUILTIN_PRICES["qwen-turbo"]!;
-    return BUILTIN_PRICES["qwen-plus"]!;
-  }
-
-  // 6. Kimi / Moonshot
-  if (/kimi|moonshot/.test(name)) return BUILTIN_PRICES["kimi"]!;
-
-  // 7. 豆包 / ByteDance
-  if (/doubao|豆包|volc|火山/.test(name)) return BUILTIN_PRICES["doubao"]!;
-
-  // 8. GLM / 智谱
-  if (/glm|zhipu|智谱/.test(name)) return BUILTIN_PRICES["glm"]!;
-
-  // 9. MiMo / 小米
-  if (/mimo|xiaomi|小米/.test(name)) return BUILTIN_PRICES["mimo"]!;
-
-  // 10. 通用：遍历内置 key 做子串匹配兜底
-  for (const [key, price] of Object.entries(BUILTIN_PRICES)) {
-    if (name.includes(key)) return price;
-  }
-
-  return DEFAULT_PRICE;
+/** Only exact IDs: never silently price an unknown model as another model. */
+export function lookupModelPrice(model?: string): ModelPrice | undefined {
+  const key = model?.trim().toLowerCase() ?? "";
+  return Object.hasOwn(BUILTIN_PRICES, key) ? BUILTIN_PRICES[key] : undefined;
 }
 
 /**
@@ -202,8 +127,9 @@ export function calculateCostFromTokens(
   cacheWrite: number,
   model?: string,
   exchangeRate = USD_TO_CNY,
-): CostBreakdown {
+): CostBreakdown | undefined {
   const price = lookupModelPrice(model);
+  if (!price) return undefined;
   const isCny = price.currency === "CNY";
   const ONE_M = 1_000_000;
   const inputCost = (inputTokens / ONE_M) * price.input;
@@ -295,8 +221,6 @@ export function getPricingInfo(config: BudgetConfig, model?: string): PricingInf
     fxDate: exchangeRateSource(config) === "fixed" ? undefined : (exchangeRateSource(config) === "cached" ? config.exchangeRate?.rateDate : BUILTIN_FX_DATE),
     exchangeRate: effectiveExchangeRate(config),
     fxSource: exchangeRateSource(config),
-    source: "builtin",
-    status: "latest",
   };
 }
 

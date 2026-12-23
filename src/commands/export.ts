@@ -59,7 +59,7 @@ const CSV_HEADER = [
   "id", "sessionId", "projectId", "timestamp",
   "model", "inputTokens", "outputTokens", "cacheRead", "cacheWrite",
   "costInput", "costOutput", "costCacheRead", "costCacheWrite", "costTotal",
-  "toolName", "taskId",
+  "toolName", "taskId", "provider", "referenceUsd", "source", "rule", "multiplier",
 ].join(",");
 
 function escapeCsvField(val: unknown): string {
@@ -92,6 +92,11 @@ function writeCsv(path: string, rows: CostRecord[]): void {
       escapeCsvField(r.cost.total),
       escapeCsvField(r.toolName ?? ""),
       escapeCsvField(r.taskId ?? ""),
+      escapeCsvField(r.billing?.provider),
+      escapeCsvField(r.billing?.referenceUsd),
+      escapeCsvField(r.billing?.source),
+      escapeCsvField(r.billing?.rule),
+      escapeCsvField(r.billing?.multiplier),
     ].join(","));
   }
   writeFileSync(path, lines.join("\n") + "\n", "utf8");
